@@ -1,0 +1,53 @@
+# Render Blueprint — OPTIONAL managed-cloud alternative to infrastructure/docker/compose.yaml.
+# NOT deployed or validated against Render in this build: review plans, region and names in
+# the Render dashboard before applying. When creating the Blueprint, set its path to
+# infrastructure/deployment/render.yaml (or copy this file to the repository root).
+#
+# After the first deploy (see docs/deployment.md → "Render"):
+#   1. Run infrastructure/database/roles.sql against the database (from a Render shell)
+#      to create the least-privilege `iot_app` role.
+#   2. Set DATABASE_URL on the web service to the INTERNAL URL for iot_app.
+#   3. Create the first administrator with: node dist/database/seeds/seed-admin.js
+
+databases:
+  - name: iot-pole-db
+    databaseName: iot_monitoring
+    user: iot_owner
+    region: singapore
+    plan: basic-256mb
+    # Empty allow-list = no access from the public internet; only Render services
+    # in the same region connect over the private network.
+    ipAllowList: []
+
+services:
+  - type: web
+    name: iot-pole-api
+    runtime: docker
+    region: singapore
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health/ready
+    # Migrations run as the schema owner, before each deploy goes live.
+    preDeployCommand: sh -c 'DATABASE_URL="$OWNER_DATABASE_URL" node dist/database/migrate.js'
+    envVars:
+      - key: OWNER_DATABASE_URL
+        fromDatabase: { name: iot-pole-db, property: connectionString }
+      - key: DATABASE_URL
+        sync: false            # set to postgres://iot_app:<password>@<internal-host>/iot_monitoring
+      - key: JWT_SECRET
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "true"
+      - key: CORS_ORIGINS
+        value: ""
+      - key: STATUS_FRESHNESS_SECONDS
+        value: "300"
+      - key: IOT_INGESTION_API_KEY
+        sync: false            # optional gateway key (leave unset to disable)
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_CREDENTIALS_PATH
+        value: /etc/secrets/fcm-service-account.json   # upload as a Render "Secret File"
+      - key: METRICS_TOKEN
+        generateValue: true    # /metrics is public on Render unless a token is required

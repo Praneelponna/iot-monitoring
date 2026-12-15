@@ -1,0 +1,163 @@
+# IoT Pole & Fan Monitoring — single-host production stack.
+#
+#   cp .env.example .env            # fill in every YOUR_* value
+#   docker compose up -d --build
+#
+# Optional profiles:
+#   --profile monitoring   Prometheus (internal only)
+#   --profile demo         IoT simulator — DEMO DATA ONLY, never in production
+#
+# Network layout
+#   internal  (no internet, no published ports): db, backend, backup, prometheus, simulator
+#   edge      (internet):                         caddy, backend (outbound FCM only)
+# Only Caddy publishes ports (80/443). PostgreSQL is never reachable from outside.
+
+name: iot-pole-monitoring
+
+x-backend-env: &backend-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  HOST: 0.0.0.0
+  PORT: "8080"
+  TRUST_PROXY: "true"
+  DATABASE_URL: postgres://${APP_DB_USER:?}:${APP_DB_PASSWORD:?}@db:5432/${POSTGRES_DB:?}
+  JWT_SECRET: ${JWT_SECRET:?}
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+  IOT_INGESTION_API_KEY: ${IOT_INGESTION_API_KEY:-}
+  STATUS_FRESHNESS_SECONDS: ${STATUS_FRESHNESS_SECONDS:-300}
+  STATUS_SWEEP_INTERVAL_SECONDS: ${STATUS_SWEEP_INTERVAL_SECONDS:-15}
+  READINGS_RETENTION_DAYS: ${READINGS_RETENTION_DAYS:-400}
+  INGESTION_LOG_RETENTION_DAYS: ${INGESTION_LOG_RETENTION_DAYS:-30}
+  FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+  # Put the Firebase service-account JSON at ./secrets/fcm-service-account.json
+  # and set FCM_CREDENTIALS_PATH=/run/secrets/iot/fcm-service-account.json in .env.
+  FCM_CREDENTIALS_PATH: ${FCM_CREDENTIALS_PATH:-}
+  METRICS_TOKEN: ${METRICS_TOKEN:-}
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_DB_USER: ${APP_DB_USER:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./infrastructure/database/init:/docker-entrypoint-initdb.d:ro
+      - ./infrastructure/database/roles.sql:/opt/iot/roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+    # No `ports:` on purpose — the database is not exposed.
+
+  migrate:
+    build: ./backend
+    image: iot-pole-api:latest
+    command: ["node", "dist/database/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:?}
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+    restart: "no"
+
+  backend:
+    build: ./backend   # same image as `migrate` (second build is fully cached)
+    image: iot-pole-api:latest
+    restart: unless-stopped
+    environment: *backend-env
+    volumes:
+      - ./secrets:/run/secrets/iot:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks: [internal, edge]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?}
+      ACME_EMAIL: ${ACME_EMAIL:?}
+    volumes:
+      - ./infrastructure/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend: { condition: service_healthy }
+    networks: [edge]
+
+  backup:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:?}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: ${POSTGRES_DB:?}
+      RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./infrastructure/docker/backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until pg_isready -q; do sleep 5; done
+        while true; do
+          f=/backups/iot-$$(date -u +%Y%m%dT%H%M%SZ).dump
+          if pg_dump --format=custom --no-owner --file="$$f.tmp"; then mv "$$f.tmp" "$$f"; echo "backup ok: $$f"; else rm -f "$$f.tmp"; echo "backup FAILED" >&2; fi
+          find /backups -name 'iot-*.dump' -mtime +"$$RETENTION_DAYS" -delete
+          sleep 86400
+        done
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    networks: [internal]
+    # Not published. Reach it with: docker compose ... exec prometheus wget -qO- localhost:9090/-/ready
+    # or add "127.0.0.1:9090:9090" under ports for SSH-tunnel access.
+
+  simulator:
+    profiles: [demo]
+    build: ./simulator
+    restart: "no"
+    command: ["--scenario", "demo", "--api", "http://backend:8080", "--interval", "5"]
+    volumes:
+      # Written by the demo seed — see "Demo mode" in docs/deployment.md.
+      - ./simulator/configuration/devices.local.json:/sim/configuration/devices.local.json:ro
+    depends_on:
+      backend: { condition: service_healthy }
+    networks: [internal]
+
+networks:
+  internal:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  prometheus_data:

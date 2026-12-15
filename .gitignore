@@ -1,0 +1,41 @@
+# ---- Secrets: never commit ----
+.env
+.env.*
+!.env.example
+*.local.json
+secrets/
+*.pem
+*.key
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+mobile/lib/firebase_options.dart
+
+# ---- Node ----
+node_modules/
+dist/
+coverage/
+.vitest/
+*.log
+
+# ---- Flutter / Dart ----
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/android/local.properties
+mobile/android/key.properties
+mobile/android/app/upload-keystore.jks
+mobile/ios/Pods/
+mobile/ios/Flutter/Generated.xcconfig
+mobile/ios/Flutter/flutter_export_environment.sh
+
+# ---- Infrastructure runtime data ----
+infrastructure/docker/backups/
+
+# ---- Editors / OS ----
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

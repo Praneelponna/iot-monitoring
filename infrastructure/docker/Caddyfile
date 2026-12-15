@@ -1,0 +1,32 @@
+# Public HTTPS entry point. Caddy obtains and renews the TLS certificate automatically
+# (ports 80 and 443 must reach this host and API_DOMAIN must resolve to it).
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# Operational endpoints stay on the internal network.
+	@internal path /metrics /metrics/*
+	respond @internal 404
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# REST (/api/v1), device ingestion (/ingest/v1), health and Socket.IO (/realtime).
+	# WebSocket upgrades are proxied automatically.
+	reverse_proxy backend:8080 {
+		health_uri /health/live
+		health_interval 15s
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

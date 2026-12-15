@@ -1,0 +1,12 @@
+{
+  "API_BASE_URL": "https://api.example.com",
+  "WEBSOCKET_URL": "",
+  "MAPS_TILE_URL": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  "MAPS_API_KEY": "",
+  "MAPS_ATTRIBUTION": "© OpenStreetMap contributors",
+  "ENABLE_PUSH": "false",
+  "FCM_API_KEY": "",
+  "FCM_APP_ID": "",
+  "FCM_SENDER_ID": "",
+  "FCM_PROJECT_ID": ""
+}

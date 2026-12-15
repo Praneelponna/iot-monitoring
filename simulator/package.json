@@ -1,0 +1,15 @@
+{
+  "name": "iot-pole-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency IoT pole simulator (DEMO DATA ONLY) that posts through the real ingestion API",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "demo": "node index.mjs --scenario demo",
+    "healthy": "node index.mjs --scenario healthy",
+    "partial": "node index.mjs --scenario partial",
+    "offline": "node index.mjs --scenario offline",
+    "recovery": "node index.mjs --scenario recovery"
+  }
+}
